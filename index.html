@@ -316,6 +316,7 @@
             <div><span>Duck:</span> S or Down</div>
             <div><span>Dash:</span> Shift or X</div>
             <div><span>Surf Spray:</span> Enter, F, or Z</div>
+            <div><span>Starfish Throw:</span> Left Mouse Click (5s cooldown)</div>
           </div>
         </aside>
       </div>
@@ -346,6 +347,7 @@
           <span id="scoreText">Score 0</span>
           <span id="comboText">Combo x1</span>
           <span id="sprayText">Spray Ready</span>
+          <span id="starfishText">⭐ Starfish Ready</span>
         </div>
         <div class="meter" aria-label="Health"><i id="healthBar"></i></div>
       </div>
@@ -357,6 +359,7 @@
   <script>
     const canvas = document.getElementById('gameCanvas');
     const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
     const titleScreen = document.getElementById('titleScreen');
     const scoreScreen = document.getElementById('scoreScreen');
     const hud = document.getElementById('hud');
@@ -370,6 +373,7 @@
     const scoreText = document.getElementById('scoreText');
     const comboText = document.getElementById('comboText');
     const sprayText = document.getElementById('sprayText');
+    const starfishText = document.getElementById('starfishText');
     const healthBar = document.getElementById('healthBar');
     const objectiveText = document.getElementById('objectiveText');
 
@@ -386,10 +390,10 @@
     let messageTimer = 0;
 
     const cities = [
-      { name: 'Nashville, TN', start: 0, color: '#5ac8fa', band: '#263750', gang: 'Neon Riffs' },
-      { name: 'Huntsville, AL', start: 1600, color: '#c3f73a', band: '#273c2e', gang: 'Rocket Rowdies' },
-      { name: 'Birmingham, AL', start: 3200, color: '#ff7a59', band: '#402c29', gang: 'Iron Block Crew' },
-      { name: 'Downtown Pensacola, FL', start: 4800, color: '#34d4c7', band: '#173c47', gang: 'Pier Breakers' }
+      { name: 'Nashville, TN', start: 0, color: '#ffca3a', sky: '#3d2b7a', horizon: '#f45d72', band: '#25193c', gang: 'Neon Riffs' },
+      { name: 'Huntsville, AL', start: 1600, color: '#b5f44a', sky: '#132f4f', horizon: '#5ec8e5', band: '#1e3529', gang: 'Rocket Rowdies' },
+      { name: 'Birmingham, AL', start: 3200, color: '#ff8759', sky: '#402536', horizon: '#d1543f', band: '#35251f', gang: 'Iron Block Crew' },
+      { name: 'Downtown Pensacola, FL', start: 4800, color: '#34d4c7', sky: '#4aaee8', horizon: '#f7c978', band: '#15404d', gang: 'Pier Breakers' }
     ];
 
     const player = {
@@ -407,6 +411,7 @@
       dashTime: 0,
       dashCooldown: 0,
       sprayCooldown: 0,
+      starfishCooldown: 0,
       invincible: 0,
       distanceScore: 0
     };
@@ -415,6 +420,8 @@
     let enemies = [];
     let pickups = [];
     let sprays = [];
+    let starfishes = [];
+    let enemyProjectiles = [];
     let treasure = null;
 
     function showScreen(next) {
@@ -520,11 +527,14 @@
         dashTime: 0,
         dashCooldown: 0,
         sprayCooldown: 0,
+        starfishCooldown: 0,
         invincible: 0,
         distanceScore: 0
       });
       cameraX = 0;
       sprays = [];
+      starfishes = [];
+      enemyProjectiles = [];
       obstacles = [
         block(420, 42, 46, 'traffic cone'),
         block(790, 72, 34, 'speaker stack'),
@@ -573,7 +583,7 @@
     }
 
     function enemy(x, label, color) {
-      return { x, y: groundY - 62, w: 42, h: 62, label, color, dir: -1, speed: 42, health: 2, hit: false };
+      return { x, y: groundY - 62, w: 42, h: 62, label, color, dir: -1, speed: 42, health: 2, hit: false, shootTimer: 1.5 + Math.random() * 1.5 };
     }
 
     function pickup(x, type) {
@@ -617,6 +627,25 @@
         life: 0.75
       });
       player.sprayCooldown = 0.65;
+    }
+
+    function fireStarfish(targetX, targetY) {
+      if (player.starfishCooldown > 0 || state !== 'playing') return;
+      const cx = player.x - cameraX + player.w / 2;
+      const cy = player.y + player.h / 2;
+      const dx = targetX - cx;
+      const dy = targetY - cy;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+      const speed = 680;
+      starfishes.push({
+        x: player.x + player.w / 2,
+        y: player.y + player.h / 2,
+        vx: (dx / dist) * speed,
+        vy: (dy / dist) * speed,
+        angle: 0,
+        life: 1.6
+      });
+      player.starfishCooldown = 5;
     }
 
     function update(dt) {
@@ -666,6 +695,7 @@
       player.dashTime = Math.max(0, player.dashTime - dt);
       player.dashCooldown = Math.max(0, player.dashCooldown - dt);
       player.sprayCooldown = Math.max(0, player.sprayCooldown - dt);
+      player.starfishCooldown = Math.max(0, player.starfishCooldown - dt);
       player.invincible = Math.max(0, player.invincible - dt);
 
       const nextDistanceScore = Math.floor(player.x / 80) * 5;
@@ -680,10 +710,56 @@
       });
       sprays = sprays.filter(s => s.life > 0);
 
+      // Starfish: move, spin, hit enemies
+      starfishes.forEach(sf => {
+        sf.x += sf.vx * dt;
+        sf.y += sf.vy * dt;
+        sf.angle += 12 * dt;
+        sf.life -= dt;
+        const sfRect = { x: sf.x - 14, y: sf.y - 14, w: 28, h: 28 };
+        enemies.forEach(e => {
+          if (e.health <= 0) return;
+          if (rectsTouch(sfRect, e)) {
+            e.health = 0;
+            sf.life = 0;
+            reward(300, e.label + ' taken out by starfish!');
+          }
+        });
+      });
+      starfishes = starfishes.filter(sf => sf.life > 0);
+
+      // Enemy projectiles: hit player
+      enemyProjectiles.forEach(p => {
+        p.x += p.vx * dt;
+        p.life -= dt;
+        const pRect = { x: p.x - 7, y: p.y - 7, w: 14, h: 14 };
+        if (rectsTouch(pRect, player)) {
+          p.life = 0;
+          damage(14, 'Hit by enemy projectile!');
+        }
+      });
+      enemyProjectiles = enemyProjectiles.filter(p => p.life > 0);
+
       enemies.forEach(e => {
         if (e.health <= 0) return;
         const targetDir = player.x < e.x ? -1 : 1;
         e.x += targetDir * e.speed * dt;
+
+        // Fire projectile every 3 seconds if on-screen
+        e.shootTimer -= dt;
+        if (e.shootTimer <= 0) {
+          e.shootTimer = 3;
+          const onScreen = e.x > cameraX - 100 && e.x < cameraX + W + 100;
+          if (onScreen) {
+            const dir = player.x < e.x ? -1 : 1;
+            enemyProjectiles.push({
+              x: e.x + e.w / 2,
+              y: e.y + e.h / 2,
+              vx: dir * 340,
+              life: 2.5
+            });
+          }
+        }
         e.x = Math.max(e.x - 70, Math.min(e.x + 70, e.x));
         sprays.forEach(s => {
           if (rectsTouch(s, e)) {
@@ -746,6 +822,7 @@
       scoreText.textContent = 'Score ' + formatScore(player.score);
       comboText.textContent = 'Combo x' + player.combo.toFixed(1);
       sprayText.textContent = player.sprayCooldown <= 0 ? 'Spray Ready' : 'Spray ' + player.sprayCooldown.toFixed(1) + 's';
+      starfishText.textContent = player.starfishCooldown <= 0 ? '⭐ Starfish Ready' : '⭐ ' + player.starfishCooldown.toFixed(1) + 's';
       healthBar.style.width = player.health + '%';
       objectiveText.textContent = player.x < 4800 ? 'Travel south: ' + city.gang + ' territory' : 'Final push: reach Pensacola Pier';
 
@@ -785,25 +862,185 @@
       drawPlayer(160, groundY - 74, false);
     }
 
+    function segmentWidth(index) {
+      return (cities[index + 1]?.start || routeLength) - cities[index].start;
+    }
+
+    function drawWindowGrid(x, y, w, h, rows, cols, color) {
+      ctx.fillStyle = color;
+      const gapX = w / (cols + 1);
+      const gapY = h / (rows + 1);
+      for (let row = 1; row <= rows; row++) {
+        for (let col = 1; col <= cols; col++) {
+          ctx.fillRect(x + col * gapX - 5, y + row * gapY - 5, 10, 10);
+        }
+      }
+    }
+
+    function px(value) {
+      return Math.round(value / 4) * 4;
+    }
+
+    function pixelRect(x, y, w, h, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(px(x), px(y), px(w), px(h));
+    }
+
+    function drawPixelCloud(x, y, scale = 1) {
+      const s = 8 * scale;
+      pixelRect(x, y + s, s * 6, s * 2, 'rgba(255, 255, 226, 0.82)');
+      pixelRect(x + s, y, s * 4, s, 'rgba(255, 255, 226, 0.82)');
+      pixelRect(x + s * 5, y + s * 2, s * 2, s, 'rgba(255, 255, 226, 0.72)');
+      pixelRect(x - s, y + s * 2, s, s, 'rgba(255, 255, 226, 0.62)');
+    }
+
+    function drawPixelBrickBuilding(x, y, w, h, body, trim, windowColor, signText = '') {
+      pixelRect(x, y, w, h, body);
+      pixelRect(x, y, w, 12, trim);
+      pixelRect(x, y + h - 28, w, 28, '#152335');
+      pixelRect(x + 8, y + h - 22, w - 16, 6, trim);
+
+      for (let by = y + 22; by < y + h - 36; by += 18) {
+        for (let bx = x + ((by / 18) % 2 ? 8 : 0); bx < x + w; bx += 36) {
+          pixelRect(bx, by, 24, 4, 'rgba(255,255,255,0.13)');
+        }
+      }
+
+      for (let wy = y + 34; wy < y + h - 46; wy += 38) {
+        for (let wx = x + 18; wx < x + w - 18; wx += 34) {
+          pixelRect(wx, wy, 16, 20, '#0c263e');
+          pixelRect(wx + 3, wy + 3, 10, 7, windowColor);
+          pixelRect(wx + 3, wy + 13, 10, 4, 'rgba(255,255,255,0.2)');
+        }
+      }
+
+      if (signText) {
+        pixelRect(x + 10, y + 14, w - 20, 26, '#21133a');
+        pixelRect(x + 14, y + 18, w - 28, 18, trim);
+        ctx.fillStyle = '#fff4a8';
+        ctx.font = '900 13px monospace';
+        ctx.fillText(signText, x + 20, y + 33);
+      }
+    }
+
+    function drawPixelMusicNote(x, y, color) {
+      pixelRect(x, y, 8, 32, color);
+      pixelRect(x + 8, y, 16, 8, color);
+      pixelRect(x - 12, y + 24, 20, 16, color);
+    }
+
+    function drawPixelPalm(x, y, scale = 1) {
+      const s = 6 * scale;
+      pixelRect(x, y, s * 3, s * 18, '#7a4224');
+      pixelRect(x - s, y + s * 5, s * 5, s * 2, '#9a6130');
+      pixelRect(x - s * 8, y - s * 2, s * 9, s * 3, '#6a9d34');
+      pixelRect(x + s * 2, y - s * 3, s * 9, s * 3, '#7bbf45');
+      pixelRect(x - s * 5, y - s * 6, s * 8, s * 3, '#8bd252');
+      pixelRect(x + s, y - s * 7, s * 7, s * 3, '#5e8f2f');
+    }
+
+    function drawPixelOcean(start, width) {
+      pixelRect(start, groundY - 42, width, 88, '#70e6de');
+      pixelRect(start, groundY + 18, width, 76, '#1f9ec0');
+      for (let x = start; x < start + width; x += 72) {
+        pixelRect(x, groundY - 12 + ((x / 72) % 2) * 8, 46, 8, '#effff7');
+        pixelRect(x + 18, groundY + 28, 70, 6, '#b9fff0');
+        pixelRect(x + 8, groundY + 58, 34, 6, '#0f6f8d');
+      }
+    }
+
+    function drawNashvilleScene(start, width) {
+      pixelRect(start, groundY - 168, width, 36, '#6d4a9f');
+      const signs = ['BROADWAY', 'LIVE', 'VINYL', 'STAGE', 'NEON', 'RIFFS', 'MUSIC'];
+      const bodies = ['#70354b', '#384c7c', '#9a4a32', '#3f5e83'];
+      for (let i = 0; i < 8; i++) {
+        const x = start + 44 + i * 190;
+        const h = 124 + (i % 4) * 24;
+        drawPixelBrickBuilding(x, groundY - h - 42, 148, h, bodies[i % bodies.length], i % 2 ? '#ffca3a' : '#ff5a9f', '#72f1ff', signs[i % signs.length]);
+      }
+
+      drawPixelMusicNote(start + 520, groundY - 330, '#ffca3a');
+      drawPixelMusicNote(start + 690, groundY - 292, '#48e0ff');
+      drawPixelMusicNote(start + 930, groundY - 340, '#ff5a9f');
+      pixelRect(start + 250, groundY - 300, 32, 156, '#311f3d');
+      pixelRect(start + 238, groundY - 314, 56, 36, '#ff8c32');
+      pixelRect(start + 254, groundY - 278, 24, 96, '#f7f0d6');
+      pixelRect(start + 248, groundY - 248, 36, 12, '#201326');
+    }
+
+    function drawHuntsvilleScene(start, width) {
+      const bodies = ['#6c735f', '#456a78', '#85573f', '#5c4f7d'];
+      for (let i = 0; i < 7; i++) {
+        const x = start + 48 + i * 210;
+        const h = 118 + (i % 3) * 34;
+        drawPixelBrickBuilding(x, groundY - h - 42, 160, h, bodies[i % bodies.length], '#b5f44a', '#d2fbff', i % 2 ? 'LAB' : 'BRICK');
+      }
+      const rocketX = start + 520;
+      pixelRect(rocketX + 24, groundY - 372, 32, 56, '#eff7ff');
+      pixelRect(rocketX + 16, groundY - 316, 48, 168, '#eff7ff');
+      pixelRect(rocketX + 16, groundY - 248, 48, 24, '#d9384f');
+      pixelRect(rocketX + 28, groundY - 292, 24, 24, '#1b5f96');
+      pixelRect(rocketX, groundY - 172, 16, 44, '#d9384f');
+      pixelRect(rocketX + 64, groundY - 172, 16, 44, '#d9384f');
+      pixelRect(rocketX + 28, groundY - 128, 24, 44, '#ffca3a');
+      for (let x = start + 90; x < start + width; x += 210) pixelRect(x, groundY - 238, 96, 8, 'rgba(198, 244, 255, 0.42)');
+    }
+
+    function drawBirminghamScene(start, width) {
+      const bodies = ['#7a3329', '#57332e', '#8a4e2f', '#46384a'];
+      for (let i = 0; i < 7; i++) {
+        const x = start + 52 + i * 214;
+        const h = 128 + (i % 4) * 28;
+        drawPixelBrickBuilding(x, groundY - h - 40, 160, h, bodies[i % bodies.length], '#ff8759', '#ffd48a', i % 2 ? 'IRON' : 'STEEL');
+        pixelRect(x + 34, groundY - h - 96, 32, 56, '#35251f');
+        pixelRect(x + 104, groundY - h - 116, 28, 76, '#3b2a28');
+        pixelRect(x + 30, groundY - h - 112, 42, 12, 'rgba(112,112,112,0.5)');
+      }
+      for (let x = start; x < start + width; x += 80) {
+        pixelRect(x, groundY - 138, 52, 8, '#9e7d63');
+        pixelRect(x + 32, groundY - 170, 52, 8, '#9e7d63');
+        pixelRect(x + 34, groundY - 170, 8, 40, '#9e7d63');
+      }
+    }
+
+    function drawPensacolaScene(start, width) {
+      drawPixelOcean(start, width);
+      pixelRect(start, groundY - 68, width, 34, '#f8dc94');
+      const bodies = ['#f0efe4', '#d96c3a', '#f5c36e', '#b7dce7'];
+      for (let i = 0; i < 6; i++) {
+        const x = start + 62 + i * 205;
+        const h = 104 + (i % 3) * 34;
+        drawPixelBrickBuilding(x, groundY - h - 78, 146, h, bodies[i % bodies.length], '#3bb6c6', '#24698f', i % 2 ? 'SURF' : 'PIER');
+        if (i % 2 === 0) drawPixelPalm(x + 126, groundY - h - 104, 0.9);
+      }
+      const pierX = start + width - 450;
+      pixelRect(pierX, groundY - 58, 360, 12, '#8a5b35');
+      pixelRect(pierX + 8, groundY - 70, 344, 8, '#b9864c');
+      for (let x = pierX + 20; x < pierX + 350; x += 48) pixelRect(x, groundY - 58, 12, 92, '#8a5b35');
+      ctx.fillStyle = '#f6fbff';
+      ctx.font = '900 22px monospace';
+      ctx.fillText('PENSACOLA PIER', pierX + 80, groundY - 78);
+    }
+
     function drawWorld(dt) {
       const city = currentCity();
       const gradient = ctx.createLinearGradient(0, 0, 0, H);
-      gradient.addColorStop(0, city.color);
-      gradient.addColorStop(0.48, '#183350');
+      gradient.addColorStop(0, city.sky);
+      gradient.addColorStop(0.42, city.horizon);
       gradient.addColorStop(1, '#06111e');
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, W, H);
 
       ctx.save();
       ctx.translate(-cameraX * 0.18, 0);
-      for (let i = -2; i < 18; i++) {
-        const x = i * 260;
-        ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.16)' : 'rgba(4,16,31,0.28)';
-        ctx.fillRect(x, 260 - (i % 3) * 42, 140, 240);
-        ctx.fillStyle = 'rgba(255, 200, 87, 0.55)';
-        for (let y = 286; y < 430; y += 34) {
-          ctx.fillRect(x + 22, y, 16, 12);
-          ctx.fillRect(x + 74, y + 8, 16, 12);
+      pixelRect(900, 48, 88, 88, 'rgba(255, 246, 184, 0.9)');
+      for (let x = -120; x < routeLength * 0.25; x += 240) {
+        drawPixelCloud(x, 126 + Math.sin((x + performance.now() * 0.01) * 0.02) * 10, 1.2);
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      for (let y = 70; y < 190; y += 12) {
+        for (let x = -40; x < W + 120; x += 12) {
+          if ((x + y) % 36 === 0) ctx.fillRect(x + cameraX * 0.18, y, 4, 4);
         }
       }
       ctx.restore();
@@ -812,8 +1049,13 @@
       ctx.translate(-cameraX, 0);
       cities.forEach((c, index) => {
         const next = cities[index + 1]?.start || routeLength;
+        const width = segmentWidth(index);
         ctx.fillStyle = c.band;
         ctx.fillRect(c.start, groundY, next - c.start, H - groundY);
+        if (index === 0) drawNashvilleScene(c.start, width);
+        if (index === 1) drawHuntsvilleScene(c.start, width);
+        if (index === 2) drawBirminghamScene(c.start, width);
+        if (index === 3) drawPensacolaScene(c.start, width);
         ctx.fillStyle = c.color;
         ctx.globalAlpha = 0.22;
         ctx.fillRect(c.start, groundY - 12, next - c.start, 12);
@@ -842,26 +1084,55 @@
       ctx.save();
       if (ghost) ctx.globalAlpha = 0.45;
       if (player.invincible > 0 && Math.floor(performance.now() / 80) % 2 === 0) ctx.globalAlpha = 0.45;
-      ctx.fillStyle = '#ffc857';
-      ctx.beginPath();
-      ctx.ellipse(x + 22, y + player.h + 7, 44, 8, -0.08, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#34d4c7';
-      drawRoundedRect(x + 7, y + 18, 26, player.ducking ? 26 : 42, 8);
-      ctx.fillStyle = '#f2a56b';
-      ctx.beginPath();
-      ctx.arc(x + 22, y + 10, 12, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#082033';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(x + 10, y + 42);
-      ctx.lineTo(x - 2, y + player.h - 2);
-      ctx.moveTo(x + 32, y + 42);
-      ctx.lineTo(x + 48, y + player.h - 1);
-      ctx.stroke();
-      ctx.fillStyle = '#ff5a7a';
-      ctx.fillRect(x + 12, y - 5, 20, 8);
+      const crouch = player.ducking ? 16 : 0;
+      const runBob = Math.round(Math.sin(performance.now() * 0.018) * (Math.abs(player.vx) > 40 ? 4 : 0));
+      const sx = px(x);
+      const sy = px(y + runBob);
+      const bodyY = sy + 22 + crouch;
+      const skin = '#f09b63';
+      const skinLight = '#ffc083';
+      const hair = '#5b2b1d';
+      const hairHi = '#c36b28';
+      const suit = '#10243d';
+      const suitHi = '#1bb9d0';
+      const shorts = '#e56b2f';
+      const board = '#fff3a8';
+      const outline = '#152035';
+
+      pixelRect(sx - 22, sy + player.h - 8, 92, 8, outline);
+      pixelRect(sx - 18, sy + player.h - 16, 84, 12, board);
+      pixelRect(sx + 2, sy + player.h - 18, 40, 4, '#ffcf2f');
+      pixelRect(sx + 46, sy + player.h - 16, 18, 4, '#e83f45');
+      pixelRect(sx - 10, sy + player.h - 4, 22, 4, '#5edbe5');
+
+      pixelRect(sx + 10, bodyY + 30, 12, 24 - crouch * 0.5, skin);
+      pixelRect(sx + 28, bodyY + 30, 12, 28 - crouch * 0.5, skin);
+      pixelRect(sx + 2, sy + player.h - 18, 22, 8, outline);
+      pixelRect(sx + 30, sy + player.h - 14, 22, 8, outline);
+      pixelRect(sx + 8, bodyY + 26, 16, 16, shorts);
+      pixelRect(sx + 26, bodyY + 26, 18, 16, '#f28c38');
+
+      pixelRect(sx + 8, bodyY, 34, player.ducking ? 24 : 38, suit);
+      pixelRect(sx + 12, bodyY + 6, 24, 6, '#1a385a');
+      pixelRect(sx + 18, bodyY + 16, 18, 4, suitHi);
+      pixelRect(sx + 36, bodyY + 2, 8, 24, '#071423');
+
+      pixelRect(sx - 8, bodyY + 8, 18, 8, skin);
+      pixelRect(sx - 20, bodyY + 10, 14, 8, skinLight);
+      pixelRect(sx + 40, bodyY + 8, 18, 10, skin);
+      pixelRect(sx + 54, bodyY + 14, 10, 14, skinLight);
+      pixelRect(sx - 24, bodyY + 8, 6, 10, outline);
+      pixelRect(sx + 62, bodyY + 18, 6, 10, outline);
+
+      pixelRect(sx + 8, sy + 2 + crouch * 0.5, 34, 28, skin);
+      pixelRect(sx + 12, sy - 2 + crouch * 0.5, 30, 10, hairHi);
+      pixelRect(sx + 4, sy + 2 + crouch * 0.5, 40, 12, hair);
+      pixelRect(sx + 0, sy + 10 + crouch * 0.5, 14, 12, hair);
+      pixelRect(sx + 36, sy + 8 + crouch * 0.5, 10, 10, hair);
+      pixelRect(sx + 20, sy + 12 + crouch * 0.5, 4, 8, '#101019');
+      pixelRect(sx + 34, sy + 12 + crouch * 0.5, 4, 8, '#101019');
+      pixelRect(sx + 26, sy + 22 + crouch * 0.5, 14, 4, '#9d2e2e');
+      pixelRect(sx + 10, sy + 18 + crouch * 0.5, 6, 6, skinLight);
       ctx.restore();
     }
 
@@ -948,6 +1219,42 @@
         ctx.ellipse(s.x - cameraX + 14, s.y + 6, 18, 7, 0, 0, Math.PI * 2);
         ctx.fill();
       });
+
+      // Draw spinning starfishes
+      starfishes.forEach(sf => {
+        const sx = sf.x - cameraX;
+        const sy = sf.y;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(sf.angle);
+        ctx.fillStyle = '#ff9d4d';
+        for (let i = 0; i < 5; i++) {
+          ctx.save();
+          ctx.rotate((i * Math.PI * 2) / 5);
+          ctx.beginPath();
+          ctx.ellipse(0, -13, 4, 8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.fillStyle = '#ffc857';
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+
+      // Draw enemy projectiles
+      enemyProjectiles.forEach(p => {
+        const px = p.x - cameraX;
+        ctx.fillStyle = '#ff5a7a';
+        ctx.beginPath();
+        ctx.arc(px, p.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,90,122,0.35)';
+        ctx.beginPath();
+        ctx.arc(px, p.y, 13, 0, Math.PI * 2);
+        ctx.fill();
+      });
       if (treasure && !treasure.taken) drawTreasure(treasure.x, treasure.y);
       drawPlayer(player.x - cameraX, player.y, false);
     }
@@ -970,6 +1277,16 @@
 
     document.addEventListener('keyup', event => {
       keys.delete(event.key.toLowerCase());
+    });
+
+    canvas.addEventListener('click', event => {
+      if (state !== 'playing') return;
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      const mx = (event.clientX - rect.left) * scaleX;
+      const my = (event.clientY - rect.top) * scaleY;
+      fireStarfish(mx, my);
     });
 
     document.getElementById('startButton').addEventListener('click', resetGame);
