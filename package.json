@@ -1,0 +1,8 @@
+{
+  "name": "american-weekend-vacation",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@neondatabase/serverless": "^1.1.0"
+  }
+}

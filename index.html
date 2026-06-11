@@ -379,6 +379,8 @@
     const groundY = 564;
     const routeLength = 6400;
     const scoreKey = 'crystalSurfboardQuestScores';
+    const scoreEndpoint = '/api/high-scores';
+    let scoreCache = [];
     const keys = new Set();
     let state = 'title';
     let cameraX = 0;
@@ -434,7 +436,7 @@
       messageTimer = seconds;
     }
 
-    function getScores() {
+    function fallbackScores() {
       try {
         const saved = JSON.parse(localStorage.getItem(scoreKey) || '[]');
         return Array.isArray(saved) ? saved : [];
@@ -443,8 +445,77 @@
       }
     }
 
-    function saveScores(scores) {
+    function makeScoreId() {
+      return (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function')
+        ? globalThis.crypto.randomUUID()
+        : `score_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    }
+
+    function cleanInitials(value) {
+      return (value || 'AAA').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'AAA';
+    }
+
+    function normalizeScore(entry) {
+      return {
+        id: entry && entry.id ? String(entry.id) : makeScoreId(),
+        initials: cleanInitials(entry && entry.initials),
+        score: Math.max(0, Math.round(Number(entry && entry.score) || 0)),
+        result: entry && entry.result ? String(entry.result) : 'Route Run',
+        date: entry && entry.date ? String(entry.date) : entry && entry.created_at ? String(entry.created_at) : new Date().toISOString()
+      };
+    }
+
+    function normalizeScores(scores) {
+      return (Array.isArray(scores) ? scores : [])
+        .map(normalizeScore)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 8);
+    }
+
+    function saveLocalScores(scores) {
       localStorage.setItem(scoreKey, JSON.stringify(scores.slice(0, 8)));
+    }
+
+    async function syncScores(scores) {
+      try {
+        await fetch(scoreEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ scores: scores.slice(0, 8) })
+        });
+      } catch {
+        // Local scores remain available if Neon is temporarily unreachable.
+      }
+    }
+
+    async function loadScores() {
+      try {
+        const response = await fetch(scoreEndpoint, {
+          headers: {
+            Accept: 'application/json'
+          }
+        });
+        if (!response.ok) throw new Error('Unable to load scores');
+        const data = await response.json();
+        scoreCache = normalizeScores(data && data.scores);
+        saveLocalScores(scoreCache);
+        return scoreCache;
+      } catch {
+        scoreCache = normalizeScores(fallbackScores());
+        return scoreCache;
+      }
+    }
+
+    function getScores() {
+      return scoreCache.slice();
+    }
+
+    function saveScores(scores) {
+      scoreCache = normalizeScores(scores);
+      saveLocalScores(scoreCache);
+      void syncScores(scoreCache);
     }
 
     function formatScore(value) {
@@ -479,16 +550,13 @@
       });
     }
 
-    function cleanInitials(value) {
-      return (value || 'AAA').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'AAA';
-    }
-
-    function openScores(options = {}) {
+    async function openScores(options = {}) {
       pendingScore = options.pendingScore || null;
       scoreTitle.textContent = options.title || 'High Scores';
       scoreSummary.textContent = options.summary || 'Best routes to Pensacola Pier are saved permanently in this browser.';
       initialsForm.classList.toggle('active', Boolean(pendingScore));
       newInitials.value = 'MAY';
+      await loadScores();
       renderScores();
       showScreen('scores');
     }
@@ -496,12 +564,12 @@
     function addScore(initials, score, result) {
       const scores = getScores();
       scores.push({
+        id: makeScoreId(),
         initials: cleanInitials(initials),
         score: Math.max(0, Math.round(score)),
         result,
         date: new Date().toISOString()
       });
-      scores.sort((a, b) => b.score - a.score);
       saveScores(scores);
     }
 
@@ -1188,6 +1256,7 @@
     });
 
     renderMenuBackdrop();
+    void loadScores();
     requestAnimationFrame(loop);
   </script>
 </body>
